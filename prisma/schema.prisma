@@ -1,0 +1,357 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id              String    @id @default(uuid())
+  employeeId      String    @unique
+  name            String
+  email           String    @unique
+  phone           String?
+  department      String
+  position        String
+  role            Role      @default(EMPLOYEE)
+  hireDate        DateTime?
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  referralsMade   Referral[] @relation("Referrer")
+  rewardsReceived Reward[]   @relation("RewardRecipient")
+  appealsFiled    Appeal[]   @relation("Appellant")
+}
+
+enum Role {
+  HR
+  HR_ADMIN
+  EMPLOYEE
+  MANAGER
+  FINANCE
+}
+
+model ReferralPosition {
+  id                String   @id @default(uuid())
+  positionCode      String   @unique
+  title             String
+  department        String
+  description       String?
+  requirements      String?
+
+  baseRewardAmount  Decimal  @db.Decimal(12, 2)
+  maxRewardAmount   Decimal  @db.Decimal(12, 2)
+
+  totalQuota        Int
+  filledCount       Int      @default(0)
+  status            ReferralStatus @default(ACTIVE)
+
+  validFrom         DateTime
+  validUntil        DateTime
+  cooldownDays      Int      @default(180)
+
+  rewardRuleId      String?
+  rewardRule        RewardRule?  @relation(fields: [rewardRuleId], references: [id])
+
+  isUrgent          Boolean  @default(false)
+  priority          Int      @default(0)
+  tags              String[]
+
+  publishedBy       String
+  publishedAt       DateTime @default(now())
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  referrals         Referral[]
+  positionStats     PositionStats?
+}
+
+enum ReferralStatus {
+  ACTIVE
+  PAUSED
+  CLOSED
+  EXPIRED
+  FILLED
+}
+
+model Referral {
+  id                String         @id @default(uuid())
+  referralCode      String         @unique
+
+  positionId        String
+  position          ReferralPosition @relation(fields: [positionId], references: [id])
+
+  referrerId        String
+  referrer          User           @relation("Referrer", fields: [referrerId], references: [id])
+
+  candidateName     String
+  candidateEmail    String
+  candidatePhone    String?
+  candidateIdCard   String?
+  resumeUrl         String?
+  relationship      String?
+  description       String?
+
+  currentStage      ReferralStage  @default(SUBMITTED)
+  stageHistory      StageHistory[]
+
+  antiCheatFlags    AntiCheatFlag[]
+  antiCheatChecked  Boolean        @default(false)
+  isDuplicate       Boolean        @default(false)
+  duplicateOfId     String?
+  duplicateOf       Referral?      @relation("DuplicateReferral", fields: [duplicateOfId], references: [id])
+  duplicates        Referral[]     @relation("DuplicateReferral")
+
+  hrAssigneeId      String?
+  hrRemark          String?
+
+  rewards           Reward[]
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+}
+
+enum ReferralStage {
+  SUBMITTED
+  SCREENING
+  RESUME_PASSED
+  INTERVIEW_SCHEDULED
+  INTERVIEW_PASSED
+  OFFER_SENT
+  HIRED
+  PROBATION_PASSED
+  REJECTED
+  WITHDRAWN
+}
+
+model StageHistory {
+  id          String        @id @default(uuid())
+  referralId  String
+  referral    Referral      @relation(fields: [referralId], references: [id], onDelete: Cascade)
+  fromStage   ReferralStage?
+  toStage     ReferralStage
+  operatorId  String
+  remark      String?
+  createdAt   DateTime      @default(now())
+}
+
+model RewardRule {
+  id               String             @id @default(uuid())
+  name             String
+  description      String?
+  isDefault        Boolean            @default(false)
+  isActive         Boolean            @default(true)
+
+  rules            RewardStageRule[]
+
+  tieredRewards    TieredReward[]
+
+  samePositionCap  Decimal            @db.Decimal(12, 2)
+  samePeriodCap    Decimal?           @db.Decimal(12, 2)
+  periodDays       Int?
+
+  freezeDays       Int                @default(30)
+  taxRate          Decimal            @db.Decimal(5, 4) @default(0.20)
+
+  effectiveFrom    DateTime?
+  effectiveTo      DateTime?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  positions        ReferralPosition[]
+}
+
+model RewardStageRule {
+  id          String         @id @default(uuid())
+  ruleId      String
+  rule        RewardRule     @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  stage       ReferralStage
+  amount      Decimal        @db.Decimal(12, 2)
+  percentage  Decimal?       @db.Decimal(5, 4)
+  orderIndex  Int            @default(0)
+  isEnabled   Boolean        @default(true)
+}
+
+model TieredReward {
+  id              String     @id @default(uuid())
+  ruleId          String
+  rule            RewardRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  minCount        Int
+  maxCount        Int?
+  multiplier      Decimal    @db.Decimal(5, 4)
+  bonusAmount     Decimal?   @db.Decimal(12, 2)
+}
+
+model Reward {
+  id              String       @id @default(uuid())
+  idempotencyKey  String       @unique
+
+  referralId      String
+  referral        Referral     @relation(fields: [referralId], references: [id])
+
+  recipientId     String
+  recipient       User         @relation("RewardRecipient", fields: [recipientId], references: [id])
+
+  ruleId          String?
+  rule            RewardRule?  @relation(fields: [ruleId], references: [id])
+
+  stage           ReferralStage
+  baseAmount      Decimal      @db.Decimal(12, 2)
+  tierMultiplier  Decimal      @db.Decimal(5, 4) @default(1)
+  tierBonus       Decimal      @db.Decimal(12, 2) @default(0)
+  grossAmount     Decimal      @db.Decimal(12, 2)
+  taxAmount       Decimal      @db.Decimal(12, 2)
+  netAmount       Decimal      @db.Decimal(12, 2)
+
+  status          RewardStatus @default(FROZEN)
+  frozenUntil     DateTime?
+  paidAt          DateTime?
+
+  payoutBatchId   String?
+  payoutBatch     PayoutBatch? @relation(fields: [payoutBatchId], references: [id])
+
+  transactionId   String?
+  paidChannel     String?
+
+  appeals         Appeal[]
+
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@unique([referralId, stage])
+}
+
+enum RewardStatus {
+  FROZEN
+  PENDING
+  PAID
+  FAILED
+  CANCELLED
+  APPEALING
+}
+
+model PayoutBatch {
+  id              String       @id @default(uuid())
+  batchCode       String       @unique
+  totalCount      Int          @default(0)
+  totalAmount     Decimal      @db.Decimal(14, 2) @default(0)
+  totalTax        Decimal      @db.Decimal(14, 2) @default(0)
+  status          String       @default("PENDING")
+  generatedBy     String
+  approvedBy      String?
+  paidAt          DateTime?
+  remark          String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  rewards         Reward[]
+}
+
+model Appeal {
+  id              String       @id @default(uuid())
+  rewardId        String
+  reward          Reward       @relation(fields: [rewardId], references: [id], onDelete: Cascade)
+  appellantId     String
+  appellant       User         @relation("Appellant", fields: [appellantId], references: [id])
+  reason          String
+  evidenceUrls    String[]
+  status          String       @default("PENDING")
+  handlerId       String?
+  handlerRemark   String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+}
+
+model AntiCheatRecord {
+  id              String          @id @default(uuid())
+  referralId      String
+  referral        Referral        @relation(fields: [referralId], references: [id], onDelete: Cascade)
+  flag            AntiCheatFlag
+  severity        String
+  details         Json?
+  isConfirmed     Boolean         @default(false)
+  handledBy       String?
+  handledAt       DateTime?
+  createdAt       DateTime        @default(now())
+
+  @@index([referralId, flag])
+}
+
+enum AntiCheatFlag {
+  SELF_REFERRAL
+  DUPLICATE_RESUME
+  COOLDOWN_VIOLATION
+  SUSPICIOUS_PATTERN
+}
+
+model ResumeMergeRecord {
+  id              String          @id @default(uuid())
+  primaryId       String
+  primary         Referral        @relation("PrimaryResume", fields: [primaryId], references: [id])
+  duplicateIds    String[]
+  status          ResumeMergeStatus @default(PENDING)
+  matchedFields   String[]
+  similarityScore Decimal         @db.Decimal(5, 4)
+  mergedBy        String?
+  mergedAt        DateTime?
+  createdAt       DateTime        @default(now())
+}
+
+enum ResumeMergeStatus {
+  PENDING
+  MERGED
+  KEPT_SEPARATE
+}
+
+model EmployeeHistory {
+  id              String    @id @default(uuid())
+  employeeId      String
+  name            String
+  email           String
+  department      String
+  position        String
+  hireDate        DateTime
+  resignationDate DateTime
+  lastWorkDate    DateTime
+  rehireEligible  Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+
+  @@index([employeeId, email])
+}
+
+model WebhookEndpoint {
+  id              String    @id @default(uuid())
+  name            String
+  url             String
+  secret          String
+  events          String[]
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+}
+
+model WebhookDelivery {
+  id              String    @id @default(uuid())
+  endpointId      String
+  event           String
+  payload         Json
+  status          String
+  attempts        Int       @default(0)
+  lastAttemptAt   DateTime?
+  nextAttemptAt   DateTime?
+  responseBody    String?
+  createdAt       DateTime  @default(now())
+}
+
+model PositionStats {
+  id               String   @id @default(uuid())
+  positionId       String   @unique
+  position         ReferralPosition @relation(fields: [positionId], references: [id], onDelete: Cascade)
+  viewCount        Int      @default(0)
+  referralCount    Int      @default(0)
+  interviewCount   Int      @default(0)
+  hireCount        Int      @default(0)
+  totalRewardPaid  Decimal  @db.Decimal(14, 2) @default(0)
+  updatedAt        DateTime @updatedAt
+}
